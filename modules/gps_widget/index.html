@@ -1,0 +1,163 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1">
+
+<style>
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: transparent;
+}
+
+button {
+    width: 100%;
+    padding: 14px;
+    border: none;
+    border-radius: 13px;
+    background: linear-gradient(
+        120deg, #075e55, #0d9488
+    );
+    color: white;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.25s;
+}
+
+button:hover {
+    box-shadow: 0 6px 20px #0d948840;
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+#status {
+    font-size: 12px;
+    color: #36584e;
+    margin: 8px 2px;
+    line-height: 1.5;
+}
+
+</style>
+</head>
+
+<body>
+
+<button id="locate">
+    📍 Detect My Current Location
+</button>
+
+<div id="status">
+    Location access requires your permission.
+</div>
+
+<script>
+
+function sendMessage(type, data = {}) {
+    window.parent.postMessage({
+        isStreamlitMessage: true,
+        type: type,
+        ...data
+    }, "*");
+}
+
+function sendResult(result) {
+    sendMessage(
+        "streamlit:setComponentValue",
+        {
+            value: result,
+            dataType: "json"
+        }
+    );
+}
+
+const button = document.getElementById("locate");
+const statusBox = document.getElementById("status");
+
+button.addEventListener("click", function() {
+
+    if (!navigator.geolocation) {
+
+        statusBox.textContent =
+            "Geolocation is not available.";
+
+        sendResult({
+            error: "Geolocation unavailable"
+        });
+
+        return;
+    }
+
+    button.disabled = true;
+
+    statusBox.textContent =
+        "Detecting your device location...";
+
+    navigator.geolocation.getCurrentPosition(
+
+        function(position) {
+
+            const result = {
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                accuracy: position.coords.accuracy
+            };
+
+            statusBox.textContent =
+                "Location detected successfully.";
+
+            sendResult(result);
+
+            button.disabled = false;
+        },
+
+        function(error) {
+
+            const messages = {
+                1: "Location permission denied.",
+                2: "Location could not be detected.",
+                3: "Location request timed out."
+            };
+
+            const message =
+                messages[error.code] ||
+                "Location detection failed.";
+
+            statusBox.textContent = message;
+
+            sendResult({
+                error: message
+            });
+
+            button.disabled = false;
+        },
+
+        {
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 60000
+        }
+
+    );
+});
+
+sendMessage(
+    "streamlit:componentReady",
+    {apiVersion: 1}
+);
+
+sendMessage(
+    "streamlit:setFrameHeight",
+    {height: 100}
+);
+
+</script>
+
+</body>
+</html>

@@ -1,23 +1,16 @@
-
-import os
 import json
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types
-from google.genai import errors
-
+from google.genai import errors, types
 
 # ENVIRONMENT CONFIGURATION
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-load_dotenv(
-    BASE_DIR / ".env",
-    override=True,
-    encoding="utf-8-sig"
-)
+load_dotenv(BASE_DIR / ".env", override=True, encoding="utf-8-sig")
 
 
 # SYSTEM INSTRUCTIONS
@@ -92,18 +85,13 @@ Rules:
 
 # MODEL CONFIGURATION
 
-PRIMARY_MODEL = os.getenv(
-    "GEMINI_MODEL",
-    "gemini-4-hydrogen"
-)
+PRIMARY_MODEL = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
 
-BACKUP_MODEL = os.getenv(
-    "GEMINI_BACKUP_MODEL",
-    "gemini-3.8-flash"
-)
+BACKUP_MODEL = os.getenv("GEMINI_BACKUP_MODEL", "gemini-3.8-flash")
 
 
 # EXCEPTION FOR EMPTY AI RESPONSE
+
 
 class EmptyResponseError(RuntimeError):
     pass
@@ -111,22 +99,15 @@ class EmptyResponseError(RuntimeError):
 
 # GENERATE RESPONSE FROM ONE MODEL
 
+
 def generate_with_model(client, model, context):
 
     response = client.models.generate_content(
         model=model,
-
-        contents=json.dumps(
-            context,
-            ensure_ascii=False,
-            default=str
-        ),
-
+        contents=json.dumps(context, ensure_ascii=False, default=str),
         config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            temperature=0.4,
-            max_output_tokens=8192
-        )
+            system_instruction=SYSTEM_PROMPT, temperature=0.4, max_output_tokens=8192
+        ),
     )
 
     answer = response.text
@@ -136,84 +117,52 @@ def generate_with_model(client, model, context):
 
     feedback = response.prompt_feedback
 
-    block_reason = getattr(
-        feedback, "block_reason", None
-    )
+    block_reason = getattr(feedback, "block_reason", None)
 
     if block_reason:
-
-        reason = getattr(
-            block_reason, "name", str(block_reason)
-        )
+        reason = getattr(block_reason, "name", str(block_reason))
 
         if reason != "BLOCK_REASON_UNSPECIFIED":
-            raise RuntimeError(
-                "The request was blocked by the AI service."
-            )
+            raise RuntimeError("The request was blocked by the AI service.")
 
     for candidate in response.candidates or []:
-
-        reason = getattr(
-            candidate.finish_reason,
-            "name",
-            str(candidate.finish_reason)
-        )
+        reason = getattr(candidate.finish_reason, "name", str(candidate.finish_reason))
 
         print("Finish reason:", reason)
 
-        if reason not in (
-            "STOP",
-            "MAX_TOKENS",
-            "FINISH_REASON_UNSPECIFIED",
-            "None"
-        ):
-            raise RuntimeError(
-                "The AI service could not complete "
-                "this response."
-            )
+        if reason not in ("STOP", "MAX_TOKENS", "FINISH_REASON_UNSPECIFIED", "None"):
+            raise RuntimeError("The AI service could not complete this response.")
 
-    raise EmptyResponseError(
-        "The model returned an empty response."
-    )
+    raise EmptyResponseError("The model returned an empty response.")
 
 
 # MAIN AI FUNCTION WITH AUTOMATIC FAILOVER
+
 
 def generate_advice(question, profile, air_data):
 
     api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
-        raise ValueError(
-            "Gemini API key not found."
-        )
+        raise ValueError("Gemini API key not found.")
 
     client = genai.Client(api_key=api_key)
 
     context = {
         "user_profile": profile,
         "air_quality_context": air_data,
-        "question": question
+        "question": question,
     }
 
-    models = list(dict.fromkeys([
-        PRIMARY_MODEL,
-        BACKUP_MODEL
-    ]))
+    models = list(dict.fromkeys([PRIMARY_MODEL, BACKUP_MODEL]))
 
     last_error = None
 
     for model in models:
-
         try:
-
             print("Trying AI model:", model)
 
-            answer = generate_with_model(
-                client,
-                model,
-                context
-            )
+            answer = generate_with_model(client, model, context)
 
             print("Successful AI model:", model)
 
@@ -225,34 +174,25 @@ def generate_advice(question, profile, air_data):
             )
 
         except errors.APIError as error:
-
             last_error = error
 
             code = getattr(error, "code", None)
 
-            print(
-                f"Model {model} returned error:",
-                code
-            )
+            print(f"Model {model} returned error:", code)
 
             # Only switch models for availability,
             # quota or temporary server errors.
 
-            if code in (
-                404, 429, 500, 502, 503, 504
-            ):
+            if code in (404, 429, 500, 502, 503, 504):
                 continue
 
             raise
 
         except EmptyResponseError as error:
-
             last_error = error
 
             print("Empty response from:", model)
 
             continue
 
-    raise RuntimeError(
-        "Both configured AI models are unavailable."
-    ) from last_error
+    raise RuntimeError("Both configured AI models are unavailable.") from last_error

@@ -1,4 +1,3 @@
-
 import requests
 
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -9,13 +8,8 @@ AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 def get_coordinates(city):
     response = requests.get(
         GEOCODING_URL,
-        params={
-            "name": city.strip(),
-            "count": 5,
-            "language": "en",
-            "format": "json"
-        },
-        timeout=15
+        params={"name": city.strip(), "count": 5, "language": "en", "format": "json"},
+        timeout=15,
     )
 
     response.raise_for_status()
@@ -34,9 +28,9 @@ def get_air_quality(latitude, longitude):
             ),
             "hourly": "us_aqi,pm2_5,pm10",
             "forecast_days": 3,
-            "timezone": "auto"
+            "timezone": "auto",
         },
-        timeout=20
+        timeout=20,
     )
 
     response.raise_for_status()

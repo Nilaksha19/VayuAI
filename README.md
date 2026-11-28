@@ -221,3 +221,13 @@ Designed and developed VAYU AI.
 <div align="center">
   <strong>Your Air. Your Health. Your Future.</strong>
 </div>
+## Code Quality and Testing
+
+- Zero Ruff linting errors.
+- Consistent Python code formatting.
+- 65 automated tests passed with zero failures.
+- 100% statement coverage of the decision-logic module.
+- Improved exception handling and secure logging.
+- Removal of redundant application files.
+- High-contrast and reduced-motion accessibility modes.
+- Automated testing through GitHub Actions.

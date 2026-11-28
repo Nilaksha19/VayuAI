@@ -1,5 +1,7 @@
 """Pure decision-support functions shared by the Streamlit UI and tests."""
+
 import math
+
 import pandas as pd
 
 
@@ -18,7 +20,13 @@ def classify_aqi(aqi):
     aqi = normalise_aqi(aqi)
     if aqi is None:
         return "Unavailable", "#475569"
-    for upper, label, color in [(50, "Good", "#166534"), (100, "Moderate", "#854d0e"), (150, "Unhealthy for Sensitive Groups", "#9a3412"), (200, "Unhealthy", "#b91c1c"), (300, "Very Unhealthy", "#7e22ce")]:
+    for upper, label, color in [
+        (50, "Good", "#166534"),
+        (100, "Moderate", "#854d0e"),
+        (150, "Unhealthy for Sensitive Groups", "#9a3412"),
+        (200, "Unhealthy", "#b91c1c"),
+        (300, "Very Unhealthy", "#7e22ce"),
+    ]:
         if aqi <= upper:
             return label, color
     return "Hazardous", "#881337"
@@ -36,11 +44,19 @@ def forecast_frame(data):
             return empty
         frame["time"] = pd.to_datetime(frame["time"], errors="coerce")
         for col in columns[1:]:
-            numbers = pd.to_numeric(frame[col], errors="coerce") if col in frame else pd.Series(float("nan"), index=frame.index)
-            frame[col] = numbers.where(numbers.map(lambda v: pd.notna(v) and math.isfinite(v) and v >= 0))
+            numbers = (
+                pd.to_numeric(frame[col], errors="coerce")
+                if col in frame
+                else pd.Series(float("nan"), index=frame.index)
+            )
+            frame[col] = numbers.where(
+                numbers.map(lambda v: pd.notna(v) and math.isfinite(v) and v >= 0)
+            )
         current = data.get("current") or {}
         start = pd.to_datetime(current.get("time"), errors="coerce")
-        frame = frame.dropna(subset=["time"]).sort_values("time").drop_duplicates("time")
+        frame = (
+            frame.dropna(subset=["time"]).sort_values("time").drop_duplicates("time")
+        )
         if pd.notna(start):
             frame = frame[frame["time"] >= start]
         return frame[columns].head(48).reset_index(drop=True)
@@ -66,14 +82,25 @@ def best_window(frame, start=7, end=19):
 def validate_coordinates(latitude, longitude):
     """Validate and round coordinates to limit precision sent to the API."""
     lat, lon = float(latitude), float(longitude)
-    if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+    if not (
+        math.isfinite(lat)
+        and math.isfinite(lon)
+        and -90 <= lat <= 90
+        and -180 <= lon <= 180
+    ):
         raise ValueError("Invalid coordinates")
     return round(lat, 3), round(lon, 3)
 
 
 def emission_scenario(distance, days, baseline_factor, alternative_factor):
     """Return weekly baseline, alternative and savings in kg CO2."""
-    if any(not math.isfinite(v) or v < 0 for v in (distance, days, baseline_factor, alternative_factor)) or days > 7:
+    if (
+        any(
+            not math.isfinite(v) or v < 0
+            for v in (distance, days, baseline_factor, alternative_factor)
+        )
+        or days > 7
+    ):
         raise ValueError("Invalid emission assumptions")
     before = distance * days * baseline_factor
     after = distance * days * alternative_factor
@@ -83,7 +110,9 @@ def emission_scenario(distance, days, baseline_factor, alternative_factor):
 def precaution(aqi):
     aqi = normalise_aqi(aqi)
     if aqi is None:
-        return "Check official local air quality reports before planning outdoor activity."
+        return (
+            "Check official local air quality reports before planning outdoor activity."
+        )
     if aqi > 300:
         return "Avoid outdoor physical activity. Stay in cleaner indoor air where possible."
     if aqi > 200:
@@ -94,10 +123,19 @@ def precaution(aqi):
         return "Sensitive people should reduce prolonged or heavy outdoor exertion."
     return "Monitor changing conditions and personal symptoms; sensitive people may need additional precautions."
 
+
 def fallback_plan(aqi, profile, window):
     line = "No suitable forecast window is available."
     if window is not None:
         line = f"Lowest predicted daytime AQI in the next 24 hours: {window['us_aqi']:.0f} at {window['time']:%a, %I:%M %p}. This is not a guarantee of safe air."
-    family = "For children, older adults or respiratory-sensitive members, prioritise cleaner indoor air and follow existing clinician advice." if profile["household"] else "Check whether anyone in your household is particularly sensitive to pollution."
-    commute = "Consider public transport or carpooling when practical; reduce unnecessary trips and idling." if profile["transport"] in ["Private car","Motorcycle"] else "Continue lower-emission transport where practical, but avoid prolonged outdoor exertion in unhealthy air."
+    family = (
+        "For children, older adults or respiratory-sensitive members, prioritise cleaner indoor air and follow existing clinician advice."
+        if profile["household"]
+        else "Check whether anyone in your household is particularly sensitive to pollution."
+    )
+    commute = (
+        "Consider public transport or carpooling when practical; reduce unnecessary trips and idling."
+        if profile["transport"] in ["Private car", "Motorcycle"]
+        else "Continue lower-emission transport where practical, but avoid prolonged outdoor exertion in unhealthy air."
+    )
     return f"### Basic clean-air plan (rule-based, not AI-generated)\n\n- **Exposure:** {precaution(aqi)}\n- **Timing:** {line}\n- **Commute:** {commute} This can reduce vehicle emissions.\n- **Home:** Avoid indoor smoking and unnecessary combustion; damp-clean dust; maintain necessary cooking ventilation.\n- **Family:** {family}\n\nThese steps may reduce exposure or emissions; actual effects vary."

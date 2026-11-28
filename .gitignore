@@ -1,9 +1,48 @@
+# Virtual environments
 venv/
 .venv/
+env/
+
+# Confidential credentials
 .env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Python cache
 __pycache__/
 *.pyc
-*.db
+*.pyo
 .pytest_cache/
-.streamlit/secrets.toml
+
+# Development files
 .vscode/
+.idea/
+*.log
+*.db
+*.sqlite3
+
+# Backup and diagnostic files
+app_backup.py
+app_before*.py
+app_v*.py
+test_app.py
+*_backup.py
+
+# Temporary files
+.DS_Store
+Thumbs.db
+*.mp4
+*.zip
+
+# Testing and coverage artifacts
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+
+# Duplicate documentation
+README (1).md
+
+# Diagnostic application
+test_app.py

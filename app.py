@@ -1,6 +1,5 @@
 """VAYU AI — Streamlit frontend. Uses the existing services package."""
 import base64
-import math
 from pathlib import Path
 import hashlib
 import html
@@ -30,11 +29,7 @@ except ImportError:
     st.stop()
 
 
-def classify_aqi(aqi):
-    if aqi is None or pd.isna(aqi): return "Unavailable", "#64748b"
-    for upper, label, color in [(50, "Good", "#16803b"), (100, "Moderate", "#a16207"), (150, "Unhealthy for Sensitive Groups", "#c2410c"), (200, "Unhealthy", "#dc2626"), (300, "Very Unhealthy", "#9333ea")]:
-        if aqi <= upper: return label, color
-    return "Hazardous", "#881337"
+
 
 CSS = """
 <style>
@@ -126,6 +121,10 @@ if HERO_PATH.is_file():
         pass
 
 
+from modules.quality_logic import (normalise_aqi, classify_aqi, forecast_frame, best_window,
+    activity_options, precaution, fallback_plan, validate_coordinates, emission_scenario)
+
+
 def navigate(target):
     st.session_state["navigation"] = target
 
@@ -143,6 +142,7 @@ def render_scene(aqi, label, source):
              f'<div class="copy"><div class="small">{html.escape(str(label))}</div><div class="reading">{number} <span style="font-size:1rem">US AQI</span></div>'
              f'<span class="quality">{html.escape(status)}</span><p class="small">{html.escape(source)}</p></div></div>')
     st.markdown(scene, unsafe_allow_html=True)
+    st.caption(f"{label}: US AQI {number}, {status}. {source}.")
 
 
 def render_map(coords, aqi, label, demo):
@@ -157,6 +157,7 @@ def render_map(coords, aqi, label, demo):
     status, marker_color = classify_aqi(aqi)
     reading = "N/A" if aqi is None or pd.isna(aqi) else f"{aqi:.0f}"
     tip = f"{html.escape(label)}<br>US AQI: {reading}<br>{html.escape(status)}"
+    st.write(f"Map location: {label}. US AQI: {reading}. Category: {status}.")
     if hasattr(go, "Scattermap"):
         fig = go.Figure(go.Scattermap(lat=[lat],lon=[lon],mode="markers",marker=dict(size=22,color=marker_color),text=[tip],hovertemplate="%{text}<extra></extra>"))
         fig.update_layout(map=dict(style=styles[theme],center=dict(lat=lat,lon=lon),zoom=zoom),height=465,margin=dict(l=0,r=0,t=0,b=0),uirevision=f"{lat},{lon},{theme},{zoom}")
@@ -207,57 +208,16 @@ def demo_data():
     return {"timezone":"Asia/Kolkata", "current":{"time":now.isoformat(),"us_aqi":217,"pm2_5":120.1,"pm10":121.5,"carbon_monoxide":958.0,"nitrogen_dioxide":45.6,"ozone":52.0,"sulphur_dioxide":31.4}, "hourly":{"time":[(now+timedelta(hours=i)).isoformat() for i in range(48)],"us_aqi":values,"pm2_5":[round(v*.52,1) for v in values],"pm10":[round(v*.76,1) for v in values]}}
 
 
-def forecast_frame(data):
-    if not data or not data.get("hourly"):
-        return pd.DataFrame(columns=["time","us_aqi","pm2_5","pm10"])
-    try:
-        frame = pd.DataFrame(data["hourly"])
-    except (ValueError, TypeError):
-        return pd.DataFrame(columns=["time","us_aqi","pm2_5","pm10"])
-    if "time" not in frame:
-        return pd.DataFrame(columns=["time","us_aqi","pm2_5","pm10"])
-    frame["time"] = pd.to_datetime(frame["time"], errors="coerce")
-    for col in ["us_aqi", "pm2_5", "pm10"]:
-        frame[col] = pd.to_numeric(frame[col], errors="coerce") if col in frame else float('nan')
-    start = pd.to_datetime(data.get("current",{}).get("time"), errors="coerce")
-    frame = frame.dropna(subset=["time"]).sort_values("time")
-    if pd.notna(start):
-        frame = frame[frame["time"] >= start]
-    return frame.head(48)
 
 
-def best_window(frame):
-    """Lowest predicted AQI in next 24 hours, daylight only; no safety promise."""
-    if frame.empty:
-        return None
-    rows = frame.head(24).dropna(subset=["us_aqi"])
-    rows = rows[rows["time"].dt.hour.between(7, 19)]
-    if rows.empty:
-        return None
-    return rows.loc[rows["us_aqi"].idxmin()]
 
 
-def precaution(aqi):
-    if aqi is None:
-        return "Check official local air quality reports before planning outdoor activity."
-    if aqi > 300:
-        return "Avoid outdoor physical activity. Stay in cleaner indoor air where possible."
-    if aqi > 200:
-        return "Avoid strenuous outdoor activity; sensitive people should avoid outdoor physical activity where possible."
-    if aqi > 150:
-        return "Reduce prolonged or heavy outdoor exertion; sensitive people should avoid it."
-    if aqi > 100:
-        return "Sensitive people should reduce prolonged or heavy outdoor exertion."
-    return "Monitor changing conditions and personal symptoms; sensitive people may need additional precautions."
 
 
-def fallback_plan(aqi, profile, window):
-    line = "No suitable forecast window is available."
-    if window is not None:
-        line = f"Lowest predicted daytime AQI in the next 24 hours: {window['us_aqi']:.0f} at {window['time']:%a, %I:%M %p}. This is not a guarantee of safe air."
-    family = "For children, older adults or respiratory-sensitive members, prioritise cleaner indoor air and follow existing clinician advice." if profile["household"] else "Check whether anyone in your household is particularly sensitive to pollution."
-    commute = "Consider public transport or carpooling when practical; reduce unnecessary trips and idling." if profile["transport"] in ["Private car","Motorcycle"] else "Continue lower-emission transport where practical, but avoid prolonged outdoor exertion in unhealthy air."
-    return f"### Basic clean-air plan (rule-based, not AI-generated)\n\n- **Exposure:** {precaution(aqi)}\n- **Timing:** {line}\n- **Commute:** {commute} This can reduce vehicle emissions.\n- **Home:** Avoid indoor smoking and unnecessary combustion; damp-clean dust; maintain necessary cooking ventilation.\n- **Family:** {family}\n\nThese steps may reduce exposure or emissions; actual effects vary."
+
+
+
+
 
 
 def plot_forecast(frame, metric, hours):
@@ -271,6 +231,12 @@ def plot_forecast(frame, metric, hours):
     chart.update_layout(template="plotly_white", height=365, margin=dict(l=15,r=15,t=12,b=15), paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(255,255,255,.5)",hovermode="x unified", yaxis_title="US AQI" if metric=="us_aqi" else "µg/m³",xaxis_title="Local time", font=dict(color="#163b32"))
     chart.update_xaxes(rangeslider_visible=True, showgrid=False)
     st.plotly_chart(chart,use_container_width=True,config={"displaylogo":False})
+    readable = rows[["time", metric]].rename(columns={"time":"Local forecast time",metric:{"us_aqi":"US AQI","pm2_5":"PM2.5 (µg/m³)","pm10":"PM10 (µg/m³)"}[metric]})
+    valid_values = rows[metric].dropna()
+    if not valid_values.empty:
+        st.write(f"Forecast range: {valid_values.min():.1f} to {valid_values.max():.1f} ({'US AQI' if metric == 'us_aqi' else 'µg/m³'}).")
+    with st.expander("Read forecast as a data table"):
+        st.dataframe(readable, hide_index=True, use_container_width=True)
 
 
 PAGES = ["Home", "Overview", "AI Companion", "Smart Routine", "Indoor Guardian", "Family Shield", "EcoImpact", "Community", "About Us"]
@@ -329,6 +295,10 @@ with st.container(key="vayu_nav"):
 with st.sidebar:
     st.markdown("## Your settings")
     st.caption("Personalise your clean-air experience.")
+    with st.expander("Accessibility preferences"):
+        reduce_motion = st.toggle("Reduce animations and motion", key="reduce_motion", value=False)
+        high_contrast = st.toggle("High contrast and larger text", key="high_contrast", value=False)
+        st.caption("All navigation and form controls support keyboard use. Charts include text and table alternatives.")
     st.divider()
     st.subheader("Your environment")
     demo = st.toggle("Demo mode", value=True, help="Synthetic Kolkata readings; turn off to use your actual location or search any city.")
@@ -342,10 +312,7 @@ with st.sidebar:
                 if isinstance(gps,dict) and gps.get("error"):
                     st.warning(str(gps["error"]))
                 elif isinstance(gps,dict) and gps.get("latitude") is not None and gps.get("longitude") is not None:
-                    lat,lon = float(gps["latitude"]),float(gps["longitude"])
-                    if not (math.isfinite(lat) and math.isfinite(lon) and -90<=lat<=90 and -180<=lon<=180):
-                        raise ValueError("Invalid coordinates")
-                    coords = (round(lat,3),round(lon,3))
+                    coords = validate_coordinates(gps["latitude"], gps["longitude"])
                     location_name = "My current location"
                     st.success("Device location detected")
             except Exception:
@@ -365,7 +332,7 @@ with st.sidebar:
                 matches = st.session_state.city_matches
                 selected = st.selectbox("Confirm location",matches,format_func=lambda x:", ".join(str(x[k]) for k in ["name","admin1","country"] if x.get(k)),key="confirmed_"+city.strip().casefold())
                 location_name = ", ".join(str(selected[k]) for k in ["name","admin1","country"] if selected.get(k))
-                coords = (float(selected["latitude"]),float(selected["longitude"]))
+                coords = validate_coordinates(selected["latitude"], selected["longitude"])
         if coords is not None and st.button("Load / refresh local air quality",type="primary",use_container_width=True):
             try:
                 with st.spinner("Checking local air quality…"):
@@ -392,6 +359,28 @@ with st.sidebar:
     budget = st.selectbox("Budget",["No-cost","Low-cost","Flexible"])
     language = st.selectbox("AI response language",["English","Bengali","Hindi"])
     st.caption("Profile stays in this session unless you explicitly request AI advice.")
+# Accessibility: preserve native widget semantics and avoid colour-only information.
+st.markdown("""<style>
+:where(button, input, select, textarea, a, [tabindex]):focus-visible {outline:3px solid #075e55!important;outline-offset:3px!important;}
+.st-key-vayu_nav [role="radiogroup"] label {min-height:44px;display:flex;align-items:center;}
+.st-key-vayu_nav [role="radiogroup"] label:focus-within {outline:3px solid #075e55;outline-offset:3px;}
+.vayu-card .kicker,.vayu-card .detail {color:#28483e;}
+.aqi-scene .copy {background:rgba(0,0,0,.62);padding:14px;border-radius:14px;display:table;max-width:100%;}
+.hero.home h1 {overflow-wrap:anywhere;}
+@media (prefers-reduced-motion: reduce) {*,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important;}}
+@media(max-width:768px) {.st-key-vayu_nav {position:static!important;top:auto!important;} .st-key-vayu_nav [role="radiogroup"] p {white-space:normal;font-size:.9rem;} }
+</style>""", unsafe_allow_html=True)
+if reduce_motion:
+    st.markdown("<style>*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}</style>", unsafe_allow_html=True)
+if high_contrast:
+    st.markdown("""<style>
+    .stApp,[data-testid="stAppViewContainer"],[data-testid="stSidebar"],[data-testid="stSidebarContent"] {background:#f4fff9!important;color:#102b24!important;}
+    .vayu-card,[data-testid="stMetric"],.st-key-vayu_nav {background:#fff!important;border:2px solid #075e55!important;backdrop-filter:none!important;}
+    .vayu-card .detail,.vayu-card .kicker,.vayu-footer {color:#102b24!important;font-size:1rem;}
+    .st-key-vayu_nav [role="radiogroup"] p {font-size:1rem;}
+    .hero,.hero.home {background:#06362f!important;}
+    </style>""", unsafe_allow_html=True)
+
 if demo:
     location_name = "Kolkata (synthetic demo)"
     coords = (22.5726,88.3639)
@@ -399,13 +388,7 @@ if demo:
     data = demo_data()
 
 current = data.get("current",{})
-aqi = current.get("us_aqi")
-if aqi is not None:
-    try:
-        aqi = float(aqi)
-        if not math.isfinite(aqi) or aqi < 0: aqi = None
-    except (TypeError,ValueError):
-        aqi = None
+aqi = normalise_aqi(current.get("us_aqi"))
 status, color = classify_aqi(aqi)
 frame = forecast_frame(data)
 window = best_window(frame)
@@ -446,7 +429,7 @@ if page == "Home":
             with col:
                 st.markdown(f'<div class="vayu-card home-feature"><div class="kicker">{html.escape(ICONS[target])} · EXPLORE</div><div class="value">{html.escape(title)}</div><div class="detail">{html.escape(detail)}</div></div>',unsafe_allow_html=True)
                 st.button("Open "+title+" →",key="home_"+target,on_click=navigate,args=(target,),use_container_width=True)
-    st.markdown('<div class="hero"><div class="eyebrow">OUR PURPOSE</div><h1>Small choices. Collective change.</h1><p>Cleaner living starts with understanding your environment and taking practical action.</p></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hero"><div class="eyebrow">OUR PURPOSE</div><h2 style="color:white">Small choices. Collective change.</h2><p>Cleaner living starts with understanding your environment and taking practical action.</p></div>',unsafe_allow_html=True)
     st.button("Start my clean-air journey",key="home_cta",on_click=navigate,args=("AI Companion",),type="primary",use_container_width=True)
 
 elif page == "Overview":
@@ -523,10 +506,8 @@ elif page == "Smart Routine":
     st.subheader("Forecast-aware daily planner")
     st.write("Compare predicted AQI in the next 24 hours within your preferred activity hours. Lower readings do not imply safe conditions.")
     start,end=st.slider("Preferred local hours",0,23,(7,19),format="%d:00")
-    options_frame=frame.head(24).dropna(subset=["us_aqi"]).copy()
-    if not options_frame.empty:
-        options_frame=options_frame[options_frame["time"].dt.hour.between(start,end)]
-    window=options_frame.loc[options_frame["us_aqi"].idxmin()] if not options_frame.empty else None
+    options_frame = activity_options(frame, start, end)
+    window = best_window(frame, start, end)
     if not options_frame.empty:
         st.dataframe(options_frame.nsmallest(3,"us_aqi")[["time","us_aqi"]],hide_index=True,use_container_width=True)
     a,b=st.columns(2)
@@ -576,7 +557,7 @@ elif page == "EcoImpact":
         f1=st.number_input("Baseline factor",0.0,2.0,float(factors[base]),.01,key="base_"+base)
         f2=st.number_input("Alternative factor",0.0,2.0,float(factors[alternative]),.01,key="alt_"+alternative)
         st.caption("Defaults are illustrative assumptions, not verified local transport factors. Replace them with documented local values for formal reporting. Walking/cycling use zero direct operational transport emissions.")
-    before=distance*days*f1; after=distance*days*f2; diff=before-after
+    before, after, diff = emission_scenario(distance, days, f1, f2)
     a,b,c=st.columns(3)
     with a: card("Baseline per week",f"{before:.1f} kg CO₂",base)
     with b: card("Alternative per week",f"{after:.1f} kg CO₂",alternative)
@@ -584,6 +565,7 @@ elif page == "EcoImpact":
     fig=go.Figure(go.Bar(x=["Baseline","Alternative"],y=[before,after],marker_color=["#7b9690","#0b896b"],text=[f"{before:.1f}",f"{after:.1f}"],textposition="outside"))
     fig.update_layout(template="plotly_white",height=300,yaxis_title="kg CO₂/week",margin=dict(l=15,r=15,t=20,b=15),paper_bgcolor="rgba(0,0,0,0)")
     st.plotly_chart(fig,use_container_width=True,config={"displaylogo":False})
+    st.write(f"Text comparison: {base} {before:.1f} kg CO₂/week; {alternative} {after:.1f} kg CO₂/week.")
     st.caption(f"Formula: distance × weekly trips × emission factor. Scenario annual change at 52 identical weeks: {diff*52:.1f} kg CO₂ saved (negative means increase). No direct conversion to local AQI or health benefit is implied.")
     if alternative=="Walking / cycling" and (aqi is None or aqi>100): st.warning("Do not choose an outdoor activity solely to save carbon when air quality is unhealthy or unknown. Check exposure guidance first.")
 
@@ -604,7 +586,9 @@ elif page == "Community":
     with a: card("Session EcoPoints",points,"Self-reported actions")
     with b: card("Achievement","Green Guardian" if points==100 else "Clean-air champion" if points>=50 else "Getting started",f"{len(done)} of {len(actions)} actions")
     st.progress(points/100)
-    if points==100 and st.button("Celebrate achievement",type="primary"): st.balloons()
+    if points==100 and st.button("Celebrate achievement",type="primary"):
+        if not reduce_motion: st.balloons()
+        else: st.success("Green Guardian achievement unlocked!")
     st.subheader("Community action starter kit")
     for title,detail in [("Anti-idling campaign","Encourage drivers to switch off engines when safely parked."),("School clean-air plan","Share official AQI guidance and agree on indoor alternatives to outdoor sports."),("Neighbourhood awareness","Share verified information and report relevant pollution concerns through official local channels.")]: card("Community initiative",title,detail)
     st.download_button("Download my action checklist","VAYU AI — self-reported action checklist\n"+"\n".join(f"[{'x' if n in done else ' '}] {n}" for n in actions),"vayu_community_actions.txt","text/plain")
